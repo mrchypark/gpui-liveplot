@@ -5,13 +5,13 @@
 
 use super::*;
 
-fn covers(path: &gpui_kit::Path<Pixels>, x: f32, y: f32) -> bool {
-    path.vertices.as_chunks::<3>().0.iter().any(|triangle| {
-        let side = |a: &gpui_kit::PathVertex<Pixels>, b: &gpui_kit::PathVertex<Pixels>| {
-            let ax = f32::from(a.xy_position.x);
-            let ay = f32::from(a.xy_position.y);
-            let bx = f32::from(b.xy_position.x);
-            let by = f32::from(b.xy_position.y);
+fn covers(triangles: &[[Point<Pixels>; 3]], x: f32, y: f32) -> bool {
+    triangles.iter().any(|triangle| {
+        let side = |a: &Point<Pixels>, b: &Point<Pixels>| {
+            let ax = f32::from(a.x);
+            let ay = f32::from(a.y);
+            let bx = f32::from(b.x);
+            let by = f32::from(b.y);
             (bx - ax) * (y - ay) - (by - ay) * (x - ax)
         };
         let a = side(&triangle[0], &triangle[1]);
@@ -28,13 +28,13 @@ fn continuous_corner_covers_join_without_bridging_disconnected_segments() {
         LineSegment::new(ScreenPoint::new(10., 0.), ScreenPoint::new(10., 10.)),
         LineSegment::new(ScreenPoint::new(20., 10.), ScreenPoint::new(30., 10.)),
     ];
-    let path = build_line_path(&segments, 2.);
+    let triangles = line_triangles(&segments, 2.);
     assert!(
-        covers(&path, 10.25, -0.25),
+        covers(&triangles, 10.25, -0.25),
         "outer corner must not have a crack"
     );
     assert!(
-        !covers(&path, 15., 10.),
+        !covers(&triangles, 15., 10.),
         "separate subpaths must stay separate"
     );
 }
@@ -45,9 +45,9 @@ fn sharp_peak_does_not_grow_a_miter_spike() {
         LineSegment::new(ScreenPoint::new(0., 100.), ScreenPoint::new(1., 0.)),
         LineSegment::new(ScreenPoint::new(1., 0.), ScreenPoint::new(2., 100.)),
     ];
-    let path = build_line_path(&segments, 2.);
-    assert!(path.vertices.iter().all(|vertex| {
-        let y = f32::from(vertex.xy_position.y);
+    let triangles = line_triangles(&segments, 2.);
+    assert!(triangles.iter().flatten().all(|vertex| {
+        let y = f32::from(vertex.y);
         (-1.01..=101.01).contains(&y)
     }));
 }
@@ -61,11 +61,11 @@ fn dense_reversals_and_subpixel_segments_keep_their_coverage() {
         .windows(2)
         .map(|pair| LineSegment::new(pair[0], pair[1]))
         .collect::<Vec<_>>();
-    let path = build_line_path(&segments, 1.8);
+    let triangles = line_triangles(&segments, 1.8);
     for segment in &segments {
         for fraction in [0.01, 0.25, 0.5, 0.75, 0.99] {
             assert!(covers(
-                &path,
+                &triangles,
                 segment.start.x + (segment.end.x - segment.start.x) * fraction,
                 segment.start.y + (segment.end.y - segment.start.y) * fraction
             ));
@@ -75,7 +75,7 @@ fn dense_reversals_and_subpixel_segments_keep_their_coverage() {
         ScreenPoint::new(1., 1.),
         ScreenPoint::new(1.001, 1.001),
     )];
-    assert!(covers(&build_line_path(&short, 1.8), 1.0005, 1.0005));
+    assert!(covers(&line_triangles(&short, 1.8), 1.0005, 1.0005));
 }
 
 #[test]
@@ -88,8 +88,8 @@ fn large_paths_do_not_hit_a_sixteen_bit_tessellation_index_limit() {
             )
         })
         .collect::<Vec<_>>();
-    let path = build_line_path(&segments, 1.8);
-    assert_eq!(path.vertices.len(), segments.len() * 6);
+    let triangles = line_triangles(&segments, 1.8);
+    assert_eq!(triangles.len(), segments.len() * 2);
 }
 
 #[test]
@@ -122,9 +122,10 @@ fn waveform_tessellation_benchmark() {
                 .windows(2)
                 .map(|pair| LineSegment::new(pair[0], pair[1]))
                 .collect::<Vec<_>>();
+            let triangles = connected.then(|| line_triangles(&segments, 1.8));
             let build = || {
-                if connected {
-                    build_line_path(&segments, 1.8)
+                if let Some(triangles) = &triangles {
+                    path_from_triangles(triangles)
                 } else {
                     let mut builder = PathBuilder::stroke(px(1.8));
                     for segment in &segments {
@@ -134,7 +135,6 @@ fn waveform_tessellation_benchmark() {
                     builder.build().unwrap()
                 }
             };
-            let path = build();
             let mut times = Vec::new();
             for _ in 0..7 {
                 let start = Instant::now();
@@ -147,35 +147,37 @@ fn waveform_tessellation_benchmark() {
             println!(
                 "{variant}/{name}: tessellation_us={:.3}, triangles={}",
                 times[3],
-                path.vertices.len() / 3
+                triangles.as_ref().map_or(0, Vec::len)
             );
             let mut svg = std::io::BufWriter::new(
                 std::fs::File::create(root.join(format!("{variant}_{name}.svg"))).unwrap(),
             );
             writeln!(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1500\" height=\"600\"><rect width=\"1500\" height=\"600\" fill=\"#e4dbb0\"/><path fill=\"#cd5052\" d=\"").unwrap();
-            for triangle in path.vertices.as_chunks::<3>().0 {
-                let mut triangle = [&triangle[0], &triangle[1], &triangle[2]];
-                let a = triangle[0].xy_position;
-                let b = triangle[1].xy_position;
-                let c = triangle[2].xy_position;
-                // SVG nonzero filling must not cancel overlapping triangles
-                // whose winding differs; the GPU draws them independently.
-                let area = f32::from(b.x - a.x) * f32::from(c.y - a.y)
-                    - f32::from(b.y - a.y) * f32::from(c.x - a.x);
-                if area < 0. {
-                    triangle.swap(1, 2);
+            if let Some(triangles) = &triangles {
+                for triangle in triangles {
+                    let mut triangle = [triangle[0], triangle[1], triangle[2]];
+                    let a = triangle[0];
+                    let b = triangle[1];
+                    let c = triangle[2];
+                    // SVG nonzero filling must not cancel overlapping triangles
+                    // whose winding differs; the GPU draws them independently.
+                    let area = f32::from(b.x - a.x) * f32::from(c.y - a.y)
+                        - f32::from(b.y - a.y) * f32::from(c.x - a.x);
+                    if area < 0. {
+                        triangle.swap(1, 2);
+                    }
+                    for (index, vertex) in triangle.iter().enumerate() {
+                        write!(
+                            svg,
+                            "{}{} {}",
+                            if index == 0 { "M" } else { "L" },
+                            f32::from(vertex.x),
+                            f32::from(vertex.y)
+                        )
+                        .unwrap();
+                    }
+                    write!(svg, "Z").unwrap();
                 }
-                for (index, vertex) in triangle.iter().enumerate() {
-                    write!(
-                        svg,
-                        "{}{} {}",
-                        if index == 0 { "M" } else { "L" },
-                        f32::from(vertex.xy_position.x),
-                        f32::from(vertex.xy_position.y)
-                    )
-                    .unwrap();
-                }
-                write!(svg, "Z").unwrap();
             }
             writeln!(svg, "\"/></svg>").unwrap();
         }

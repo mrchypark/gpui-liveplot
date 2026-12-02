@@ -1,6 +1,6 @@
 use gpui_kit::{
-    App, BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, Path, PathBuilder, Pixels, Rgba,
-    TextAlign, TextRun, Window, font, point, px, quad,
+    App, BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, Path, PathBuilder, Pixels, Point,
+    Rgba, TextAlign, TextRun, Window, font, point, px, quad,
 };
 
 use crate::geom::{ScreenPoint, ScreenRect};
@@ -57,18 +57,17 @@ fn paint_lines(window: &mut Window, segments: &[LineSegment], style: LineStyle) 
     window.paint_path(build_line_path(segments, style.width), style.color);
 }
 
-fn build_line_path(segments: &[LineSegment], width: f32) -> Path<Pixels> {
+fn build_line_path(segments: &[LineSegment], width: f32) -> Path {
+    path_from_triangles(&line_triangles(segments, width))
+}
+
+fn line_triangles(segments: &[LineSegment], width: f32) -> Vec<[Point<Pixels>; 3]> {
     let radius = width.max(0.5) * 0.5;
-    let origin = segments.first().map_or(point(px(0.), px(0.)), |segment| {
-        point(px(segment.start.x), px(segment.start.y))
-    });
-    let mut path = Path::new(origin);
-    path.vertices.reserve(segments.len().saturating_mul(9));
     let vertex = |p: ScreenPoint| point(px(p.x), px(p.y));
     let offset = |p: ScreenPoint, normal: ScreenPoint, side: f32| {
         ScreenPoint::new(p.x + normal.x * side, p.y + normal.y * side)
     };
-    let uv = (point(0., 1.), point(0., 1.), point(0., 1.));
+    let mut triangles = Vec::with_capacity(segments.len().saturating_mul(2));
     let mut previous: Option<(ScreenPoint, ScreenPoint)> = None;
     for segment in segments {
         let dx = segment.end.x - segment.start.x;
@@ -85,8 +84,8 @@ fn build_line_path(segments: &[LineSegment], width: f32) -> Path<Pixels> {
         // Independent quads retain every segment even at subpixel lengths and
         // near-180-degree folds. Generic stroke tessellation may merge or fold
         // these segments, opening cracks in dense oscillations.
-        path.push_triangle((a, b, c), uv);
-        path.push_triangle((b, d, c), uv);
+        triangles.push([a, b, c]);
+        triangles.push([b, d, c]);
         if let Some((end, previous_normal)) = previous
             && end == segment.start
         {
@@ -95,19 +94,25 @@ fn build_line_path(segments: &[LineSegment], width: f32) -> Path<Pixels> {
                 let side = if turn > 0. { -1. } else { 1. };
                 // A bevel fills only the outside join wedge; it cannot extend
                 // a sharp data peak beyond half the configured stroke width.
-                path.push_triangle(
-                    (
-                        vertex(segment.start),
-                        vertex(offset(segment.start, previous_normal, side)),
-                        vertex(offset(segment.start, normal, side)),
-                    ),
-                    uv,
-                );
+                triangles.push([
+                    vertex(segment.start),
+                    vertex(offset(segment.start, previous_normal, side)),
+                    vertex(offset(segment.start, normal, side)),
+                ]);
             }
         }
         previous = Some((segment.end, normal));
     }
-    path
+    triangles
+}
+
+fn path_from_triangles(triangles: &[[Point<Pixels>; 3]]) -> Path {
+    let mut path = PathBuilder::fill();
+    for triangle in triangles {
+        path.add_polygon(triangle, true);
+    }
+    path.build()
+        .unwrap_or_else(|_| PathBuilder::fill().build().expect("empty path"))
 }
 
 #[cfg(test)]
