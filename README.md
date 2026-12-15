@@ -21,16 +21,16 @@ Add this crate to your project:
 
 ```toml
 [dependencies]
-gpui-kit = "0.9.0"
-gpui-liveplot = "0.4.0"
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast"] }
+gpui-liveplot = { git = "https://github.com/mrchypark/gpui-liveplot", branch = "feature/kit-1.0", features = ["gpui-fast"] }
 ```
 
 If your app uses `gpui-component`, enable theme integration:
 
 ```toml
 [dependencies]
-gpui-kit = "0.9.0"
-gpui-liveplot = { version = "0.4.0", features = ["gpui_component_theme"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast"] }
+gpui-liveplot = { git = "https://github.com/mrchypark/gpui-liveplot", branch = "feature/kit-1.0", features = ["gpui-fast", "gpui_component_theme"] }
 ```
 
 In Rust code, import it as `gpui_liveplot`:
@@ -42,7 +42,7 @@ use gpui_liveplot::{Plot, Series, SeriesKind};
 ## Quick Start
 
 ```rust
-use gpui_kit::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{AppContext, Bounds, TaskExt, WindowBounds, WindowOptions, px, size};
 use gpui_liveplot::{AxisConfig, Plot, PlotView, Series, SeriesKind, Theme};
 
 gpui_kit::application().run(|cx| {
@@ -71,7 +71,7 @@ gpui_kit::application().run(|cx| {
 
         cx.new(|_| PlotView::new(plot))
     })
-    .unwrap();
+    .detach_and_log_err(cx);
 });
 ```
 

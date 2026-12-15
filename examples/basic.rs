@@ -1,3 +1,4 @@
+use gpui_kit::TaskExt;
 use gpui_kit::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 
 use gpui_liveplot::{
@@ -49,6 +50,6 @@ fn main() {
             let view = PlotView::with_config(plot, config);
             cx.new(|_| view)
         })
-        .unwrap();
+        .detach_and_log_err(cx);
     });
 }

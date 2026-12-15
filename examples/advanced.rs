@@ -1,3 +1,4 @@
+use gpui_kit::TaskExt;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
@@ -198,6 +199,6 @@ fn main() {
             spawn_updates(window, cx, top.clone(), bottom.clone(), stream_a, stream_b);
             cx.new(|_| AdvancedDemo { top, bottom })
         })
-        .unwrap();
+        .detach_and_log_err(cx);
     });
 }
